@@ -14,13 +14,23 @@ writes the compact chunks in data/levels/.
 import collections, csv, io, random, sys
 
 TOTAL = 200_000
-MATE_SHARE = 0.65
+# The mix of puzzles. Almost half of all mates in 3+ end with a rook or queen
+# mating on the back rank: they get repetitive, so they are kept to about one
+# level in ten, never close together. One level in five is a defence puzzle
+# (find the only move that holds), to train seeing the opponent's threats.
+SHARE = {'mate': 0.45, 'back': 0.10, 'tactic': 0.25, 'defense': 0.20}
+BACK_RANK_GAP = 7
+TACTIC_MIN = 900   # attacking tactics: at least this Lichess rating
+# Difficulty curve: the Lichess rating aimed at for level n (0-based) rises
+# quickly at first and then more slowly: START + (END - START) * (n / TOTAL) ** EXP.
+START, END, EXP = 800, 2550, 0.5
 MATE_TAGS = {'mateIn3', 'mateIn4', 'mateIn5'}
 BANNED = {'hangingPiece', 'oneMove', 'mateIn1', 'mateIn2'}
 TACTIC_TAGS = {'sacrifice', 'deflection', 'attraction', 'clearance', 'interference', 'discoveredAttack',
                'doubleCheck', 'skewer', 'fork', 'pin', 'xRayAttack', 'intermezzo', 'quietMove', 'zugzwang',
-               'capturingDefender', 'trappedPiece', 'exposedKing', 'defensiveMove', 'promotion', 'underPromotion',
+               'capturingDefender', 'trappedPiece', 'exposedKing', 'promotion', 'underPromotion',
                'advancedPawn', 'attackingF2F7', 'discoveredCheck', 'enPassant'}
+DEFENSE_TAGS = {'defensiveMove', 'equality'}
 
 
 ORDER = ['doubleCheck', 'discoveredCheck', 'discoveredAttack', 'skewer', 'fork', 'pin', 'deflection', 'attraction',
@@ -28,8 +38,43 @@ ORDER = ['doubleCheck', 'discoveredCheck', 'discoveredAttack', 'skewer', 'fork',
          'zugzwang', 'promotion', 'sacrifice']
 
 
+def final_mate_on_back_rank(fen, moves):
+    """Play the moves on a simple board: does a rook or queen give the final
+    mate along the mated king's own back rank? (Lichess does not tag every one.)"""
+    board = {}
+    for r, row in enumerate(fen.split()[0].split('/')):
+        f = 0
+        for ch in row:
+            if ch.isdigit():
+                f += int(ch)
+            else:
+                board[(f, 7 - r)] = ch
+                f += 1
+    sq = lambda u: ('abcdefgh'.index(u[0]), int(u[1]) - 1)
+    piece = None
+    for u in moves:
+        a, b = sq(u[:2]), sq(u[2:4])
+        piece = board.pop(a)
+        if piece in 'Kk' and abs(a[0] - b[0]) == 2:  # castling: move the rook too
+            rf, rt = (7, 5) if b[0] == 6 else (0, 3)
+            board[(rt, a[1])] = board.pop((rf, a[1]))
+        if piece in 'Pp' and a[0] != b[0] and b not in board:  # en passant
+            board.pop((b[0], a[1]), None)
+        if len(u) == 5:
+            piece = u[4].upper() if piece.isupper() else u[4]
+        board[b] = piece
+    king = 'k' if piece.isupper() else 'K'
+    ks = next((s for s, ch in board.items() if ch == king), None)
+    home = 7 if king == 'k' else 0
+    return ks is not None and ks[1] == home and b[1] == home and piece.upper() in 'RQ'
+
+
 def kind(rec):
+    if rec[5]:
+        return 'backRank'
     tags = rec[4].split()
+    if DEFENSE_TAGS & set(tags) and 'mate' not in tags:
+        return 'defense'
     for t in tags:
         if t.endswith('Mate'):
             return t
@@ -45,13 +90,17 @@ def spread(lst, window=60):
     few places ahead so the difficulty still rises steadily."""
     out = []
     pending = collections.deque(lst)
+    last_br = -BACK_RANK_GAP
     while pending:
         recent = [kind(x) for x in out[-2:]]
         pick = 0
         for j in range(min(window, len(pending))):
-            if kind(pending[j]) not in recent:
+            k = kind(pending[j])
+            if k not in recent and (k != 'backRank' or len(out) - last_br >= BACK_RANK_GAP):
                 pick = j
                 break
+        if kind(pending[pick]) == 'backRank':
+            last_br = len(out)
         pending.rotate(-pick)
         out.append(pending.popleft())
         pending.rotate(pick)
@@ -60,7 +109,7 @@ def spread(lst, window=60):
 
 def main(src, dst):
     import zstandard
-    mates, tactics = [], []
+    pools = {k: [] for k in SHARE}
     with open(src, 'rb') as fh:
         reader = csv.reader(io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(fh), encoding='utf-8'))
         header = next(reader)
@@ -79,34 +128,61 @@ def main(src, dst):
                 continue
             moves = row[col['Moves']].split()
             solver = len(moves) // 2  # moves[0] is the opponent's move
-            rec = (row[col['PuzzleId']], row[col['FEN']], ' '.join(moves), rating, ' '.join(themes))
+            rec = (row[col['PuzzleId']], row[col['FEN']], ' '.join(moves), rating, ' '.join(themes), False)
             if ts & MATE_TAGS and 'mate' in ts:
                 if solver >= 3:
-                    mates.append(rec)
-            elif 'mate' not in ts and rating >= 1600 and solver >= 2 and ts & TACTIC_TAGS:
-                tactics.append(rec)
-    print(f'candidates: {len(mates)} mates in 3+, {len(tactics)} hard tactics', file=sys.stderr)
+                    br = 'backRankMate' in ts or final_mate_on_back_rank(rec[1], moves)
+                    pools['back' if br else 'mate'].append(rec[:5] + (br,))
+            elif 'mate' in ts or solver < 2:
+                continue
+            elif ts & DEFENSE_TAGS:
+                pools['defense'].append(rec)
+            elif rating >= TACTIC_MIN and ts & TACTIC_TAGS:
+                pools['tactic'].append(rec)
+    print('candidates: ' + ', '.join(f'{len(v)} {k}' for k, v in pools.items()), file=sys.stderr)
     rnd = random.Random(20261124)
-    n_mate = min(len(mates), round(TOTAL * MATE_SHARE))
-    n_tac = min(len(tactics), TOTAL - n_mate)
-    if n_mate + n_tac < TOTAL:
-        n_mate = min(len(mates), TOTAL - n_tac)
 
-    def pick(lst, n):
-        # an even sample over the whole rating range
-        lst.sort(key=lambda r: r[3])
-        if n >= len(lst):
-            return lst[:]
-        step = len(lst) / n
-        return [lst[int(i * step)] for i in range(n)]
-    chosen = pick(mates, n_mate) + pick(tactics, n_tac)
-    # gradually harder: by rating, lightly shuffled inside narrow rating bands
-    chosen.sort(key=lambda r: (r[3] // 15, rnd.random()))
+    # Each pool by rating, so the puzzle closest to a target rating is quick to find.
+    buckets = {}
+    for k, lst in pools.items():
+        rnd.shuffle(lst)
+        b = collections.defaultdict(list)
+        for r in lst:
+            b[r[3]].append(r)
+        buckets[k] = b
+    left = {k: len(v) for k, v in pools.items()}
+
+    def nearest(k, target, maxd):
+        b = buckets[k]
+        for d in range(0, maxd + 1):
+            for rt in (target - d, target + d):
+                if b.get(rt):
+                    return rt
+        return None
+
+    chosen, count = [], {k: 0 for k in SHARE}
+    last_back = -BACK_RANK_GAP
+    for n in range(TOTAL):
+        target = round(START + (END - START) * ((n + 0.5) / TOTAL) ** EXP)
+        # The kind furthest behind its share that has a puzzle close to the
+        # target; if none is close, the closest puzzle of any kind (so the
+        # difficulty keeps rising even where one kind runs short).
+        order = sorted((k for k in SHARE if left[k] and (k != 'back' or n - last_back >= BACK_RANK_GAP)),
+                       key=lambda k: SHARE[k] * (n + 1) - count[k], reverse=True)
+        pick = next(((k, rt) for k in order for rt in [nearest(k, target, 120)] if rt is not None), None)
+        if pick is None:
+            pick = min(((k, nearest(k, target, 3000)) for k in order), key=lambda x: abs(x[1] - target))
+        k, rt = pick
+        if k == 'back':
+            last_back = n
+        chosen.append(buckets[k][rt].pop())
+        left[k] -= 1
+        count[k] += 1
     chosen = spread(chosen)
     with open(dst, 'w', encoding='utf-8') as out:
         for r in chosen:
-            out.write('\t'.join(map(str, r)) + '\n')
-    print(f'wrote {len(chosen)} puzzles ({n_mate} mates, {n_tac} tactics)', file=sys.stderr)
+            out.write('\t'.join(map(str, r[:5])) + '\n')
+    print(f'wrote {len(chosen)} puzzles: ' + ', '.join(f'{v} {k}' for k, v in count.items()), file=sys.stderr)
 
 
 if __name__ == '__main__':
