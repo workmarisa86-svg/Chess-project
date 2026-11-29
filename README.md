@@ -30,19 +30,26 @@ Just open `index.html`.
 - **Statistics**: results by mode, level and color, the coach's counts (Great, Accurate, Good,
   Blunder, and how often you used Best move) and the challenge statistics. Reset asks for confirmation.
 - **Glossary**: every term the coach uses, alphabetical, with explanations and mini-board examples.
-- **Levels** (Challenge): a numbered path of **199,999 puzzles** from the free Lichess puzzle database
-  (CC0), like phone puzzle apps: Level 1, 2, 3… each a little harder than the last, never repeated.
-  About two thirds are **forced mates in 3, 4, 5 or more moves**; the rest are hard tactics (rated
-  1600+) such as sacrifices, deflection, decoy, clearance, interference, discovered attacks, double
-  checks, skewers, forks, pins, x-rays, in-between moves, quiet moves and zugzwang. Trivial "free
-  piece" and one-move puzzles are left out. The opponent's last move is shown in gold, then you play;
-  the robot answers until the mate or the win. A big level card shows the level, the 🔥 current streak
-  (levels solved at the first try, with no hint), the 🏆 best streak and the levels passed. A wrong move
-  offers *Try again*, *Hint* and *Show answer*; after the answer you replay the solution yourself to
-  pass the level, and the streak starts again. After each puzzle a written explanation in English or
-  Spanish names the tactic (with glossary dropdowns) and says, move by move, which piece does what,
-  why the defender's moves are forced and what is won, or why the king has no escape. Each puzzle
-  links to its page on lichess.org, and its Lichess rating updates your puzzle rating.
+- **Levels** (Challenge): a numbered path of about **200,000 puzzles** from the free Lichess puzzle
+  database (CC0), like phone puzzle apps: Level 1, 2, 3… each a little harder than the last, never
+  repeated. The card shows the level you are on (not how many there are). Difficulty climbs quickly
+  at first: Level 1 is rated about 800, Level 10,000 about 1,200, Level 50,000 about 1,700 and Level
+  100,000 about 2,100. For the first 100,000 levels the mix is about 45% forced mates in 3 or more
+  (other than back-rank mates), 10% back-rank mates (never closer than 7 levels apart: almost half of
+  all mates in the database end on the back rank), 25% attacking tactics (sacrifices, deflection,
+  decoy, clearance, interference, discovered attacks, double checks, skewers, forks, pins, x-rays,
+  in-between moves, quiet moves, zugzwang) and 20% **🛡️ Defend!** puzzles, where you must find the
+  only move that holds. Higher up, where the hardest mates run out, tactics and defence take over.
+  Trivial "free piece" and one-move puzzles are left out. The opponent's last move is shown in gold,
+  then you play; the robot answers until the mate or the win. The level card shows the 🔥 current
+  streak (levels solved at the first try, with no hint), the 🏆 best streak and the levels passed. A
+  wrong move offers *Try again*, *Hint* and *Show answer*; after the answer you replay the solution
+  yourself to pass the level, and the streak starts again. After each puzzle a written explanation in
+  English or Spanish names the tactic (with glossary dropdowns) and says, move by move, which piece
+  does what, why the defender's moves are forced and what is won, or why the king has no escape. For
+  defence puzzles it says what the opponent's last move threatens, what happens if you ignore it, and
+  (from a quick engine check) why the tempting alternatives fail. Each puzzle links to its page on
+  lichess.org, and its Lichess rating updates your puzzle rating.
 - **Challenge**: hundreds more puzzles in three categories — *Openings* (traps and punishing real opening
   mistakes), *Endgames* (basic mates, opposition, the rule of the square, pawn breakthroughs, king and pawn
   endings) and *Master games* (positions from famous games such as the Opera Game and the Immortal
@@ -77,6 +84,10 @@ Just open `index.html`.
   levels are rated about 400/800/1200/1600/2000) and a puzzle rating (first try at each puzzle), both
   with Glicko-2, the system Lichess uses. Shown on the menu, in Robot setup and in Statistics.
 - **Review missed puzzles** (Challenge): puzzles you got wrong (Levels included) come back until you solve them.
+- **Your blunders become puzzles**: when you blunder against the robot (the coach spots it in Learn
+  mode; Alone games are checked move by move in the background after the game), that position comes
+  back in *Review missed* as "Find a better move than in your game", with what went wrong and the
+  better move explained. Any move the engine rates about as good as its best is accepted.
 - **Guess the master's move** (Challenge): play through five famous games as the winner and see how
   many of the master's moves you find.
 - **Lessons**: a short course in nine chapters (first steps, simple mates, pawn endings, winning won
@@ -177,14 +188,17 @@ The Levels come from the [Lichess open puzzle database](https://database.lichess
 
 - `python3 -I tools/select-lichess-puzzles.py lichess_db_puzzle.csv.zst levels.tsv` (needs
   `pip install zstandard`) keeps well-tested puzzles (rating deviation under 90, popularity 85+,
-  300+ plays) without the `hangingPiece` or `oneMove` themes: 130,000 forced mates in 3 or more
-  moves and 70,000 tactics rated 1600+ with at least two moves to find. They are sorted by Lichess
-  rating, lightly shuffled within narrow rating bands, and spread so the same idea (for example a
-  back-rank mate) does not come many times in a row.
+  300+ plays) without the `hangingPiece` or `oneMove` themes, in four groups: mates in 3 or more,
+  back-rank mates (found by playing the line out, since Lichess does not tag them all), attacking
+  tactics rated 900+ and defence puzzles (`defensiveMove` or `equality`), all with at least two moves
+  to find. For each level it aims at a target rating on a curve that rises fast at first
+  (`START`, `END`, `EXP` at the top of the script), takes the group furthest behind its share
+  (`SHARE`) that has a puzzle close to that rating, keeps back-rank mates apart, and avoids the same
+  idea twice in a row.
 - `node tools/build-levels.js levels.tsv --check 300 --report sample.txt` replays every line with
   the app's engine (every move legal, every mate puzzle ends in checkmate), searches a random sample
   of 300 with the engine to confirm the first move, drops any that fail, and writes `data/levels/`
-  in a compact form: one line per puzzle with the Lichess id, the position, the moves written
+  in a compact form (about 18 MB): one line per puzzle with the Lichess id, the position, the moves written
   together, the rating and one-letter theme codes. `--report` writes the explanations of a sample of
   levels to read through.
 

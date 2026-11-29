@@ -668,6 +668,7 @@
     if (!state.recorded) {
       state.recorded = true;
       recordGame(state.over);
+      if (state.mode === 'cpu' && state.startFen === START_FEN && state.moves.length >= 3) scanForBlunders(state.moves.slice(), state.humanColor);
     }
     if (!quiet) Sound.play('end');
     discardSaved();
@@ -693,6 +694,7 @@
         const r = Coach.rateMove(results, m);
         bumpCoach(r.label);
         state.busy = false;
+        if (r.label === 'blunder') saveBlunder(ply, results);
         if (r.label === 'blunder' && !state.over) {
           state.strip = { kind: 'blunder', move: m, ply, san: state.sans[ply] };
           Sound.play('error');
@@ -790,6 +792,7 @@
 
   function newGameState(mode) {
     state.token++;
+    if (mode !== 'puzzle') scanGen++; // a new game or analysis needs the engine: stop checking the last game
     state.mode = mode;
     state.startFen = START_FEN;
     state.game = new Core.Chess(START_FEN);
@@ -1254,7 +1257,8 @@
       top.html = p.g === 'guess' ? `<span class="player-name">🏛️ ${esc(p.n[state.lang])}</span>` :
         state.pzCtx && state.pzCtx.kind === 'daily' ? `<span class="player-name">🗓 ${esc(t('daily'))}</span>` :
         state.lessonCtx ? `<span class="player-name">📚 ${esc(state.lessonCtx.title[state.lang])}</span>` :
-        p.lid ? `<span class="player-name">🪜 ${esc(tf('lvLevelN', { n: fmtN(p.level) }))} · ${esc(tf('lvRating', { r: p.r }))}${isLevelCtx() ? ` · 🔥 ${lvState().cur}` : ''}</span>` :
+        p.lid ? `<span class="player-name">${p.g === 'def' ? '🛡️' : '🪜'} ${esc(tf('lvLevelN', { n: fmtN(p.level) }))} · ${esc(tf('lvRating', { r: p.r }))}${isLevelCtx() ? ` · 🔥 ${lvState().cur}` : ''}</span>` :
+        p.c === 'b' ? `<span class="player-name">🩹 ${esc(t('fromYourGame'))}</span>` :
         `<span class="player-name">🎯 ${esc(t(CAT_NAME[p.c]))} · ${esc(t(LEVEL_KEY[LEVELS[p.l]]))}</span>`;
       top.active = false;
       bottom.html = `<span class="player-name"><span class="swatch ${state.pz.color === WHITE ? 'w' : 'b'}"></span>${esc(t('you'))}</span>` +
@@ -1433,6 +1437,107 @@
     if (n > Levels.TOTAL) { toast('lvAllDone'); return; }
     levelPuzzle(n).then(p => startPuzzle(p, null, { kind: kind || 'level' })).catch(() => toast('loadFailed'));
   }
+  // What a line wins, in words ("wins the queen", "fuerzan mate en 2").
+  const GAIN_WORDS = {
+    en: { mate: n => `forces mate in ${n}`, queen: 'wins the queen', rook: 'wins a rook', piece: 'wins a piece', exchange: 'wins the exchange', pawn: 'wins a pawn', material: 'wins material', none: 'gets a winning position' },
+    es: { mate: n => `fuerzan mate en ${n}`, queen: 'ganan la dama', rook: 'ganan una torre', piece: 'ganan una pieza', exchange: 'ganan la calidad', pawn: 'ganan un peón', material: 'ganan material', none: 'quedan con una posición ganadora' }
+  };
+  const gainWords = (gain, L) => { const w = GAIN_WORDS[L]; return !gain ? w.none : gain.kind === 'mate' ? w.mate(gain.n) : w[gain.kind] || w.none; };
+  const sideWords = (color, L) => L === 'es' ? (color === WHITE ? 'las blancas' : 'las negras') : (color === WHITE ? 'White' : 'Black');
+  const mvTokens = str => str.replace(/<b class="mv">([^<]+)<\/b>/g, '{{$1}}').replace(/<[^>]+>/g, '');
+
+  // Defence puzzles: ask the engine (in the background) why the tempting
+  // alternatives fail, and add it to the explanation.
+  function defenseWhy(p, fen) {
+    Engine.request({ type: 'analyze', fen, moves: [], depth: 5, time: 1200 }).then(res => {
+      const results = (res && res.results) || [];
+      const g = new Core.Chess(fen);
+      const first = fromUci(g, p.s.split(' ')[0]);
+      const best = results.find(r => r.move === first) || results[0];
+      const alt = best && results.find(r => r.move !== first && r.pv && r.pv.length > 1 && Coach.winPct(best.score) - Coach.winPct(r.score) >= 25);
+      if (!alt) return;
+      const altSan = g.san(alt.move, g.moves());
+      g.make(alt.move);
+      const reply = g.san(alt.pv[1], g.moves());
+      const gain = Coach.lineGain(g, alt.pv.slice(1), -alt.score);
+      const opp = g.turn;
+      p.en += ` Why the other moves fail: after {{${altSan}}}, ${sideWords(opp, 'en')} answers {{${reply}}} and ${gainWords(gain, 'en')}.`;
+      p.es += ` Por qué fallan las demás jugadas: tras {{${altSan}}}, ${sideWords(opp, 'es')} responden {{${reply}}} y ${gainWords(gain, 'es')}.`;
+      if (state.pz && state.pz.p === p && state.pz.done) renderGame();
+    }).catch(() => { /* no engine: the explanation stays as it is */ });
+  }
+
+  // ---------------------------------------------------------------- your blunders
+  // A blunder in a game against the robot becomes a puzzle ("find a better
+  // move than in your game") that comes back in Review missed until solved.
+  // Learn mode saves it as the coach spots it; Alone games are checked move by
+  // move in the background once the game is over.
+  const myBlunders = () => { const b = store.get('myBlunders', []); return Array.isArray(b) ? b : []; };
+  function saveBlunder(ply, results, moves, startFen) {
+    moves = moves || state.moves;
+    if (ply < 1 || !results.length || !moves[ply]) return;
+    const g = new Core.Chess(startFen || state.startFen);
+    for (let i = 0; i < ply - 1; i++) g.make(moves[i]);
+    const f = g.fen(), pre = uciOf(moves[ply - 1]);
+    g.make(moves[ply - 1]);
+    const played = moves[ply], best = results[0].move;
+    if (played === best) return;
+    const list = myBlunders();
+    if (list.some(b => b.f === f && b.pre === pre)) return;
+    const ok = results.filter(r => ['great', 'accurate'].includes(Coach.rateMove(results, r.move).label)).map(r => uciOf(r.move));
+    const mine = results.find(r => r.move === played);
+    const playedSan = g.san(played, g.moves());
+    const text = { en: [`In your game you played {{${playedSan}}} here.`], es: [`En tu partida jugaste {{${playedSan}}} aquí.`] };
+    if (mine && mine.pv && mine.pv.length > 1) {
+      g.make(played);
+      const reply = g.san(mine.pv[1], g.moves());
+      const gain = Coach.lineGain(g, mine.pv.slice(1), -mine.score);
+      const opp = g.turn;
+      g.undo();
+      text.en.push(`That was a blunder: ${sideWords(opp, 'en')} answers {{${reply}}} and ${gainWords(gain, 'en')}.`);
+      text.es.push(`Fue un error grave: ${sideWords(opp, 'es')} responden {{${reply}}} y ${gainWords(gain, 'es')}.`);
+    }
+    const bestSan = g.san(best, g.moves());
+    text.en.push(`Better was {{${bestSan}}}.`);
+    text.es.push(`Era mejor {{${bestSan}}}.`);
+    for (const L of ['en', 'es']) {
+      try {
+        const ex = Coach.explainBest(g, results, null, ply, L, 'en');
+        if (ex) text[L].push(...ex.sentences.map(mvTokens));
+      } catch (e) { /* the move itself is enough */ }
+    }
+    const id = 'B' + Date.now().toString(36) + ply;
+    list.push({ i: id, f, pre, s: uciOf(best), ok, en: text.en.join(' '), es: text.es.join(' '), d: Date.now() });
+    const s = chStats();
+    s.missed = s.missed && typeof s.missed === 'object' ? s.missed : {};
+    while (list.length > 60) delete s.missed[list.shift().i]; // keep the latest 60
+    s.missed[id] = 1;
+    store.set('myBlunders', list);
+    store.set('challengeStats', s);
+  }
+  function blunderPuzzle(id) {
+    const b = myBlunders().find(x => x.i === id);
+    return b ? Object.assign({ g: 'safe', c: 'b', l: 0, t: '' }, b) : null;
+  }
+  let scanGen = 0;
+  function scanForBlunders(moves, color) {
+    const gen = ++scanGen;
+    const plies = [];
+    for (let i = 1; i < Math.min(moves.length, 120); i++) if ((i % 2 === 0) === (color === WHITE)) plies.push(i);
+    let found = 0;
+    const next = k => {
+      if (gen !== scanGen || k >= plies.length || found >= 3) return;
+      const ply = plies[k];
+      Engine.request({ type: 'analyze', moves: moves.slice(0, ply), depth: 5, time: 600 }).then(res => {
+        if (gen !== scanGen) return;
+        const results = (res && res.results) || [];
+        if (Coach.rateMove(results, moves[ply]).label === 'blunder') { saveBlunder(ply, results, moves, START_FEN); found++; }
+        next(k + 1);
+      }).catch(() => {});
+    };
+    next(0);
+  }
+
   // A wrong move, a hint or the answer: this level can no longer count for the streak.
   function levelMiss() {
     if (!isLevelCtx()) return;
@@ -1477,7 +1582,7 @@
     s.missed = s.missed && typeof s.missed === 'object' ? s.missed : {};
     if (result === 'failed') s.missed[p.i] = 1; else delete s.missed[p.i];
     store.set('challengeStats', s);
-    rateResult('puzzle', puzzleRating(p), 100, result === 'first' ? 1 : 0);
+    if (p.c !== 'b') rateResult('puzzle', puzzleRating(p), 100, result === 'first' ? 1 : 0); // not your own game positions
   }
 
   // Random order, no repeats: unsolved puzzles first (not shown again in this
@@ -1551,6 +1656,7 @@
     }
     if (p.lid && !p.en) {
       try { const ex = Levels.explain(p); p.en = ex.en; p.es = ex.es; p.t = ex.t; } catch (e) { /* no explanation */ }
+      if (p.g === 'def') defenseWhy(p, state.game.fen());
     }
     state.pz = {
       p, line: p.s.split(' '), step: 0, color: state.game.turn,
@@ -1577,7 +1683,7 @@
     const g = pz.p.g;
     if (g === 'guess') return `${t('guessTitle')} · ${tf('guessProgress', { a: pz.guessHit || 0, n: pz.guessN || 0 })}`;
     const goal = g.charAt(0) === 'm' && g !== 'mat' ? tf('goalMate', { n: g.slice(1) }) :
-      t({ mat: 'goalMaterial', win: 'goalWin', draw: 'goalDraw', best: 'goalBest' }[g] || 'goalBest');
+      t({ mat: 'goalMaterial', win: 'goalWin', draw: 'goalDraw', best: 'goalBest', def: 'goalDefend', safe: 'goalSafe' }[g] || 'goalBest');
     const lvl = isLevelCtx() ? tf('lvLevelN', { n: fmtN(pz.p.level) }) + ' · ' : '';
     return `${lvl}${t(pz.color === WHITE ? 'whiteToMove' : 'blackToMove')} · ${goal}`;
   }
@@ -1585,7 +1691,7 @@
   function puzzleMove(m) {
     const pz = state.pz, g = state.game;
     if (pz.p.g === 'guess') { guessMove(m); return; }
-    let ok = uciOf(m) === pz.line[pz.step];
+    let ok = uciOf(m) === pz.line[pz.step] || (pz.step === 0 && !!pz.p.ok && pz.p.ok.includes(uciOf(m)));
     if (!ok) { g.make(m); ok = g.status().reason === 'checkmate'; g.undo(); } // any checkmate solves it
     state.strip = null;
     state.hintSq = -1;
@@ -1768,8 +1874,6 @@
     $('lvCur').textContent = lv.cur;
     $('lvBest').textContent = lv.best;
     $('lvSolved').textContent = fmtN(lv.solved);
-    $('lvTotal').textContent = tf('lvOf', { n: fmtN(Levels.TOTAL) });
-    $('lvBar').style.width = Math.min(100, lv.solved / Levels.TOTAL * 100) + '%';
     $('btnLvPlay').disabled = lv.next > Levels.TOTAL;
     document.querySelector('#chCats [data-cat="t"] small').textContent = tf('lvLevelN', { n: fmtN(Math.min(lv.next, Levels.TOTAL)) });
     // Get the current file ready (and cached for offline use) while the card is on screen.
@@ -2444,7 +2548,8 @@
     if (!list.length) { history.back(); return; }
     const id = list[Math.floor(Math.random() * list.length)];
     // Missed Levels puzzles ("L281") come from the Lichess files, the others from the Challenge set.
-    const find = /^L\d+$/.test(id) ? levelPuzzle(+id.slice(1)) : loadPuzzles().then(all => all.find(p => p.i === id));
+    const find = /^L\d+$/.test(id) ? levelPuzzle(+id.slice(1)) :
+      /^B/.test(id) ? Promise.resolve(blunderPuzzle(id)) : loadPuzzles().then(all => all.find(p => p.i === id));
     find.then(p => {
       if (p) { startPuzzle(p, null, { kind: 'review' }); return; }
       const s = chStats(); delete s.missed[id]; store.set('challengeStats', s); // no longer exists

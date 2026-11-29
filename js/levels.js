@@ -21,9 +21,9 @@ const Levels = (function () {
     sqName, mFrom, mTo, mPromo, mFlags } = Core;
 
   const CHUNK = 2000;
-  const TOTAL = 199999; // written by tools/build-levels.js
+  const TOTAL = 199993; // written by tools/build-levels.js
   // Lichess rating of the first puzzle of each file (written by tools/build-levels.js).
-  const STARTS = [400, 816, 906, 955, 962, 994, 1026, 1062, 1083, 1109, 1113, 1139, 1142, 1165, 1158, 1174, 1192, 1212, 1231, 1255, 1260, 1293, 1309, 1334, 1341, 1356, 1366, 1394, 1400, 1414, 1450, 1467, 1476, 1489, 1513, 1523, 1556, 1562, 1585, 1602, 1617, 1614, 1621, 1630, 1649, 1644, 1653, 1659, 1679, 1681, 1684, 1699, 1720, 1724, 1733, 1750, 1746, 1756, 1782, 1789, 1796, 1807, 1822, 1818, 1839, 1859, 1860, 1885, 1898, 1890, 1919, 1920, 1925, 1946, 1955, 1971, 1966, 1987, 1998, 2015, 2025, 2051, 2063, 2073, 2092, 2094, 2116, 2138, 2155, 2162, 2191, 2209, 2237, 2259, 2294, 2320, 2349, 2387, 2447, 2549];
+  const STARTS = [803, 975, 1048, 1103, 1150, 1191, 1229, 1263, 1295, 1325, 1353, 1380, 1406, 1431, 1455, 1478, 1500, 1522, 1542, 1563, 1583, 1602, 1621, 1639, 1657, 1675, 1692, 1709, 1726, 1742, 1759, 1775, 1791, 1807, 1820, 1840, 1858, 1877, 1896, 1911, 1927, 1921, 1960, 1977, 1995, 2017, 2037, 2057, 2076, 2098, 2126, 2050, 2062, 2074, 2086, 2098, 2230, 2121, 2181, 2144, 2155, 2166, 2178, 2189, 2200, 2210, 2221, 2233, 2243, 2254, 2264, 2275, 2285, 2416, 2306, 2317, 2326, 2336, 2346, 2356, 2382, 2375, 2415, 2395, 2455, 2414, 2498, 2433, 2552, 2453, 2468, 2484, 2501, 2520, 2542, 2566, 2592, 2621, 2652, 2406];
 
   // Lichess theme tags kept in the data (index = code character).
   const CODES = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -78,6 +78,7 @@ const Levels = (function () {
     for (const u of moves) { const m = fromUci(g, u); if (!m) return null; g.make(m); }
     const st = g.status();
     if (st.over && st.reason === 'checkmate') p.g = 'm' + solver;
+    else if (themes.includes('defensiveMove') || themes.includes('equality')) p.g = 'def'; // find the move that holds
     return p;
   }
 
@@ -431,7 +432,14 @@ const Levels = (function () {
     const ideaTok = named.slice(0, 2).map(id => tokA(TERM_OF[id]));
     if (hasSac && ideaTok.length < 3) ideaTok.push(tokA('sacrifice'));
     let pattern = null;
-    if (isMate) {
+    if (p.g === 'def') {
+      const d = defenseIntro();
+      out.en.push(...d.en); out.es.push(...d.es);
+      if (ideaTok.length) {
+        out.en.push(`The defence uses ${join(ideaTok, 'en')}.`);
+        out.es.push(`La defensa se basa en ${join(ideaTok, 'es')}.`);
+      }
+    } else if (isMate) {
       pattern = MATE_PATTERNS.find(x => tags.has(x)) || null;
       if (!pattern) {
         const last = detected[plies.length - 1].find(x => x.id === 'smotheredMate' || x.id === 'backRankMate');
@@ -474,6 +482,45 @@ const Levels = (function () {
     return { en: out.en.join(' '), es, t: main };
 
     // ---- helpers that need the line
+    // Defence puzzles: what the opponent's last move threatens, and what
+    // happens if it is ignored (checked by playing a "pass" for the defender).
+    function defenseIntro() {
+      const g0 = new Core.Chess(p.f), m0 = fromUci(g0, p.pre);
+      const preSan = `{{${g0.san(m0, g0.moves())}}}`;
+      const g1 = posAt(p, 0);
+      const check = g1.inCheck();
+      const en = [`Defence: ${side('en', them)}'s last move ${preSan} ${check ? 'gives check' : 'creates a threat'}.`];
+      const es = [`Defensa: la última jugada de ${side('es', them)}, ${preSan}, ${check ? 'da jaque' : 'crea una amenaza'}.`];
+      let tac = [];
+      try { tac = Coach.detectTactics(g0, m0, [m0]); } catch (e) { /* none */ }
+      const t1 = tac.find(x => ['fork', 'doubleAttack', 'pin', 'skewer', 'xray', 'discoveredAttack', 'discoveredCheck'].includes(x.id));
+      const c1 = t1 && detectedClause(t1, 0);
+      if (c1) { en.push(c1.en); es.push(c1.es); }
+      if (!check) {
+        g1.makeNull();
+        const opp = g1.moves();
+        let ign = null, gain = 0;
+        for (const m of opp) {
+          g1.make(m);
+          const mate = g1.inCheck() && !g1.moves().length;
+          g1.undo();
+          if (mate) { ign = { m, mate: true }; break; }
+          if (!(mFlags(m) & F_CAPTURE)) continue;
+          const capT = g1.board[mTo(m)] & 7, att = g1.board[mFrom(m)] & 7;
+          const v = g1.attackers(mTo(m), us).length ? VAL[capT] - VAL[att] : VAL[capT];
+          if (v > gain) { gain = v; ign = { m, capT, sq: sqName(mTo(m)) }; }
+        }
+        if (ign && (ign.mate || gain >= 2)) {
+          const sn = `{{${g1.san(ign.m, opp)}}}`;
+          en.push(`If ${side('en', us)} ignores it, ${sn} ${ign.mate ? 'is checkmate' : `wins the ${PN.en[ign.capT]} on ${ign.sq}`}.`);
+          es.push(`Si ${side('es', us)} lo ignoran, ${sn} ${ign.mate ? 'es jaque mate' : `gana ${theT('es', ign.capT)} de ${ign.sq}`}.`);
+        }
+        g1.undo();
+      }
+      en.push('Only one move holds.');
+      es.push('Solo una jugada aguanta.');
+      return { en, es };
+    }
     function isSac(i) {
       const x = plies[i];
       if (x.t === KING || x.promo) return false;
