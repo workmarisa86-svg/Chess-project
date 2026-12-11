@@ -964,6 +964,8 @@
       case 'pzHub': history.back(); break;
       case 'lvNext': startLevel(); break;
       case 'lvRetry': startLevel(state.pz.p.level, 'levelRetry'); break;
+      case 'fmNext': startFamous(state.pzCtx.id, state.pzCtx.k + 1); break;
+      case 'fmRetry': startFamous(state.pzCtx.id, state.pzCtx.k); break;
       case 'lsMore': { const l = allLessons().find(x => x.id === state.lessonCtx.id); if (l) lessonTask(l, false); break; }
       case 'lsBack': history.back(); break;
       case 'toMenu': goMenu(); break;
@@ -1257,6 +1259,7 @@
       top.html = p.g === 'guess' ? `<span class="player-name">🏛️ ${esc(p.n[state.lang])}</span>` :
         state.pzCtx && state.pzCtx.kind === 'daily' ? `<span class="player-name">🗓 ${esc(t('daily'))}</span>` :
         state.lessonCtx ? `<span class="player-name">📚 ${esc(state.lessonCtx.title[state.lang])}</span>` :
+        state.pzCtx && state.pzCtx.kind === 'famous' ? `<span class="player-name">👑 ${esc(p.n ? p.n[state.lang] || p.n.en : fmName(state.pzCtx.id))} · ${state.pzCtx.k + 1}/${state.pzCtx.n}</span>` :
         p.lid ? `<span class="player-name">${p.g === 'def' ? '🛡️' : '🪜'} ${esc(tf('lvLevelN', { n: fmtN(p.level) }))} · ${esc(tf('lvRating', { r: p.r }))}${isLevelCtx() ? ` · 🔥 ${lvState().cur}` : ''}</span>` :
         p.c === 'b' ? `<span class="player-name">🩹 ${esc(t('fromYourGame'))}</span>` :
         `<span class="player-name">🎯 ${esc(t(CAT_NAME[p.c]))} · ${esc(t(LEVEL_KEY[LEVELS[p.l]]))}</span>`;
@@ -1315,6 +1318,7 @@
     if (state.pzCtx && state.pzCtx.kind === 'daily') goMenu();
     else if (state.pzCtx && state.pzCtx.kind === 'review') startReview();
     else if (isLevelCtx()) { if (state.pz.failed) startLevel(state.pz.p.level, 'levelRetry'); else startLevel(); }
+    else if (state.pzCtx && state.pzCtx.kind === 'famous') startFamous(state.pzCtx.id, state.pzCtx.k + 1);
     else if (state.lessonCtx || state.pzCtx) history.back();
     else nextPuzzle();
   });
@@ -1364,7 +1368,7 @@
   // use). Each puzzle: i id, f position (FEN), s solution (moves, the robot's
   // replies in between), g goal, t theme, l level 0-4, c category, en/es
   // explanation, n game name and a "what happened next" for master games.
-  const CATS = ['o', 't', 'e', 'g'];
+  const CATS = ['o', 't', 'e', 'g', 'f'];
   const CAT_NAME = { o: 'catOpenings', t: 'catLevels', e: 'catEndgames', g: 'catGames' };
   const chSetup = Object.assign({ cat: 't', level: 0, timer: false }, store.get('challengeSetup', {}));
   if (!CATS.includes(chSetup.cat)) chSetup.cat = 't';
@@ -1775,6 +1779,7 @@
     if (state.lessonCtx && !pz.failed) markLesson(state.lessonCtx.id, 'p');
     if (pz.p.c === 'l' || pz.p.g === 'guess') pz.recorded = true; // lesson examples and guess games are not Challenge results
     if (state.pzCtx && state.pzCtx.kind === 'daily') finishDaily(!pz.failed);
+    if (state.pzCtx && state.pzCtx.kind === 'famous' && !pz.failed) { const fs = fmSolved(); fs[pz.p.i] = 1; store.set('famousMates', fs); }
     if (isLevelCtx()) {
       finishLevel(pz);
       if (state.pzCtx.kind === 'levelRetry') pz.recorded = true; // counted once, when the answer was shown
@@ -1840,6 +1845,12 @@
         actions = `<button type="button" class="btn small primary" data-strip="lvRetry">↻ ${esc(t('tryAgain'))}</button>
           <button type="button" class="btn small" data-strip="pzHub">↩ ${esc(t('back'))}</button>`;
       }
+    } else if (state.pzCtx && state.pzCtx.kind === 'famous') {
+      const fc = state.pzCtx;
+      banner = `<div class="level-done">👑 <b>${esc(p.n ? p.n[L] || p.n.en : fmName(fc.id))}</b> · ${fc.k + 1}/${fc.n}</div>`;
+      actions = (kind === 'pzSolved' ? '' : `<button type="button" class="btn small" data-strip="fmRetry">↻ ${esc(t('tryAgain'))}</button>`) +
+        `<button type="button" class="btn small primary" data-strip="fmNext">${esc(t('next'))} →</button>
+        <button type="button" class="btn small" data-strip="pzHub">↩ ${esc(t('back'))}</button>`;
     } else if (state.pzCtx && state.pzCtx.kind === 'daily') {
       const d = dailyState();
       banner = `<div class="level-done">🗓 <b>${esc(t('daily'))}</b> · ${esc(tf('dailyStreak', { n: d.last === dayKey() ? d.streak : 0 }))}</div>`;
@@ -1881,12 +1892,82 @@
   }
   $('btnLvPlay').addEventListener('click', () => startLevel());
 
+  // ---------------------------------------------------------------- famous mates
+  // Named mating patterns (data/famous-mates.js, loaded on demand): the classic
+  // opening mates and, for each pattern Lichess tags, forced mates in 2 to 7.
+  const FM_NAMES = {
+    classics: ['Classic opening mates', 'Mates clásicos de apertura'], smotheredMate: ['Smothered mate', 'Mate de la coz'],
+    backRankMate: ['Back-rank mate', 'Mate del pasillo'], anastasiaMate: ["Anastasia's mate", 'Mate de Anastasia'],
+    arabianMate: ['Arabian mate', 'Mate árabe'], bodenMate: ["Boden's mate", 'Mate de Boden'],
+    doubleBishopMate: ['Two-bishop mate', 'Mate de los dos alfiles'], dovetailMate: ['Dovetail mate', 'Mate de la cola de paloma'],
+    hookMate: ['Hook mate', 'Mate del gancho'], operaMate: ['Opera mate', 'Mate de la ópera'],
+    pillsburysMate: ["Pillsbury's mate", 'Mate de Pillsbury'], morphysMate: ["Morphy's mate", 'Mate de Morphy'],
+    epauletteMate: ['Epaulette mate', 'Mate de las charreteras'], swallowstailMate: ["Swallow's tail mate", 'Mate de la cola de golondrina'],
+    blindSwineMate: ['Blind swine mate', 'Mate de los cerdos ciegos'], cornerMate: ['Corner mate', 'Mate en la esquina'],
+    killBoxMate: ['Box mate', 'Mate de la caja'], triangleMate: ['Triangle mate', 'Mate del triángulo'],
+    vukovicMate: ["Vuković's mate", 'Mate de Vuković'], balestraMate: ['Balestra mate', 'Mate balestra']
+  };
+  const fmName = id => (FM_NAMES[id] || [id, id])[state.lang === 'es' ? 1 : 0];
+  let famousPromise = null;
+  function loadFamous() {
+    if (window.FAMOUS_MATES) return Promise.resolve(window.FAMOUS_MATES);
+    if (!famousPromise) {
+      famousPromise = new Promise((resolve, reject) => {
+        const el = document.createElement('script');
+        el.src = 'data/famous-mates.js';
+        el.onload = () => (window.FAMOUS_MATES ? resolve(window.FAMOUS_MATES) : reject(new Error('no data')));
+        el.onerror = () => { famousPromise = null; el.remove(); reject(new Error('load failed')); };
+        document.head.appendChild(el);
+      });
+    }
+    return famousPromise;
+  }
+  const fmSolved = () => { const s = store.get('famousMates', {}); return s && typeof s === 'object' ? s : {}; };
+  // The puzzles of one group, as puzzle objects for the player.
+  function famousGroup(data, id) {
+    if (id === 'classics') return data.classics.map((c, k) => ({ i: 'F-' + c.id, f: c.f, pre: c.pre, s: c.s, g: c.g, t: 'checkmate', l: 0, c: 'f', en: c.en, es: c.es, n: c.n, fm: { id, k } }));
+    const grp = data.groups.find(x => x.id === id);
+    if (!grp) return [];
+    return grp.rows.split('\n').map((row, k) => {
+      const p = Levels.fromRow(row, 0);
+      if (!p) return null;
+      return Object.assign(p, { i: 'F-' + id + '-' + p.lid, c: 'f', fm: { id, k }, level: undefined });
+    }).filter(Boolean);
+  }
+  function renderFamousCard() {
+    if (chSetup.cat !== 'f') return;
+    const data = window.FAMOUS_MATES;
+    if (!data) { $('fmList').innerHTML = `<p class="hint-text">${esc(t('loading'))}</p>`; loadFamous().then(() => { if (state.screen === 'challenge') renderFamousCard(); }).catch(() => toast('loadFailed')); return; }
+    const solved = fmSolved();
+    const ids = ['classics'].concat(data.groups.map(g => g.id));
+    $('fmList').innerHTML = ids.map(id => {
+      const list = famousGroup(data, id);
+      const done = list.filter(p => solved[p.i]).length;
+      return `<button type="button" class="choice fm-item${done === list.length ? ' done' : ''}" data-fm="${id}"><span class="ci" aria-hidden="true">${id === 'classics' ? '📜' : '👑'}</span>` +
+        `<span class="ct"><b>${esc(fmName(id))}</b><small>${esc(tf('chSolvedShort', { s: done, n: list.length }))}</small></span></button>`;
+    }).join('');
+    const total = ids.reduce((a, id) => a + famousGroup(data, id).length, 0), all = ids.reduce((a, id) => a + famousGroup(data, id).filter(p => solved[p.i]).length, 0);
+    document.querySelector('#chCats [data-cat="f"] small').textContent = tf('chSolvedShort', { s: all, n: total });
+  }
+  function startFamous(id, k) {
+    loadFamous().then(data => {
+      const list = famousGroup(data, id);
+      if (!list.length) return;
+      const solved = fmSolved();
+      if (k === undefined) { k = list.findIndex(p => !solved[p.i]); if (k < 0) k = 0; }
+      startPuzzle(list[k % list.length], null, { kind: 'famous', id, k: k % list.length, n: list.length });
+    }).catch(() => toast('loadFailed'));
+  }
+  $('fmList').addEventListener('click', e => { const b = e.target.closest('[data-fm]'); if (b) startFamous(b.dataset.fm); });
+
   function renderChallenge() {
     document.querySelectorAll('#chCats [data-cat]').forEach(b => b.classList.toggle('selected', b.dataset.cat === chSetup.cat));
-    const levels = chSetup.cat === 't';
+    const levels = chSetup.cat === 't', famous = chSetup.cat === 'f';
     $('lvCard').hidden = !levels;
-    $('chClassic').hidden = levels;
+    $('fmCard').hidden = !famous;
+    $('chClassic').hidden = levels || famous;
     renderLevelCard();
+    renderFamousCard();
     document.querySelectorAll('#chLevels [data-l]').forEach(b => b.classList.toggle('selected', +b.dataset.l === chSetup.level));
     $('chLevelDesc').textContent = t('chLvlDesc' + chSetup.level);
     $('chTimer').checked = !!chSetup.timer;
@@ -1904,7 +1985,7 @@
     $('chProgress').hidden = false;
     const solved = chStats().solved;
     document.querySelectorAll('#chCats [data-cat]').forEach(b => {
-      if (b.dataset.cat === 't') return; // the Levels path (renderLevelCard)
+      if (b.dataset.cat === 't' || b.dataset.cat === 'f') return; // Levels and Famous mates have their own cards
       const list = all.filter(p => p.c === b.dataset.cat);
       b.querySelector('small').textContent = tf('chSolvedShort', { s: list.filter(p => solved[p.i]).length, n: list.length });
     });

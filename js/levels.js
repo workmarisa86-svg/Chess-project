@@ -63,7 +63,10 @@ const Levels = (function () {
   function get(n) {
     const rows = chunks[chunkOf(n)];
     const row = rows && rows[(n - 1) % CHUNK];
-    if (!row) return null;
+    return row ? fromRow(row, n) : null;
+  }
+  // One puzzle line (same format as the chunks) as a puzzle object.
+  function fromRow(row, n) {
     const [id, place, side, castle, ep, mv, rating, th] = row.split(' ');
     const moves = splitMoves(mv);
     const themes = decodeThemes(th || '-');
@@ -673,6 +676,6 @@ const Levels = (function () {
     return null;
   }
 
-  return { CHUNK, TOTAL, THEMES, CODES, encodeThemes, decodeThemes, add, has, get, chunkOf, levelForRating, explain, splitMoves };
+  return { CHUNK, TOTAL, THEMES, CODES, encodeThemes, decodeThemes, add, has, get, fromRow, chunkOf, levelForRating, explain, splitMoves };
 })();
 if (typeof module !== 'undefined') module.exports = Levels;

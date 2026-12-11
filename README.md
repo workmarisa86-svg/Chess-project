@@ -50,6 +50,13 @@ Just open `index.html`.
   defence puzzles it says what the opponent's last move threatens, what happens if you ignore it, and
   (from a quick engine check) why the tempting alternatives fail. Each puzzle links to its page on
   lichess.org, and its Lichess rating updates your puzzle rating.
+- **Famous mates** (Challenge): the named checkmates every player should know. The classic opening
+  mates (Fool's, Scholar's, Légal's, Blackburne Shilling) and, for 19 named patterns (smothered,
+  back-rank, Anastasia's, Arabian, Boden's, two-bishop, dovetail, hook, Opera, Pillsbury's, Morphy's,
+  epaulette, swallow's tail, blind swine, corner, box, triangle, Vuković's, balestra), 40 real Lichess
+  puzzles each: forced mates in 2 to 7 moves, shortest and easiest first, with progress per pattern
+  and the same move-by-move explanations as Levels. Built by `tools/select-famous-mates.py` and
+  `tools/build-famous-mates.js` (every line replayed with the app's engine, ending in checkmate).
 - **Challenge**: hundreds more puzzles in three categories — *Openings* (traps and punishing real opening
   mistakes), *Endgames* (basic mates, opposition, the rule of the square, pawn breakthroughs, king and pawn
   endings) and *Master games* (positions from famous games such as the Opera Game and the Immortal
@@ -64,6 +71,14 @@ Just open `index.html`.
 - **More books** in Lessons: *Opening Traps* (12 famous traps, from Fool's Mate to the Lasker Trap,
   most with a *Your turn* punishment) and *Masterpieces* (the Immortal Game, the Evergreen Game,
   Lasker–Thomas and Byrne–Fischer explained move by move, with *Guess the master's move*).
+- **Modern notation in the classic books**: every move in *Chess Fundamentals* and *The Blue Book of
+  Chess* has been rewritten from the old descriptive notation ("P - K 4", "K's Kt. to B's 3d.") into
+  algebraic notation (e4, Nf3), even though the original editions use the old one. Each move was
+  replayed on a real board (games from the opening position, examples from their diagram, whose
+  positions were transcribed from the book's pictures), so the new moves are exact; about 96% of the
+  roughly 15,900 moves are converted, and the few that cannot be placed exactly (mostly misprints in
+  the originals) stay as printed. `node tools/books-to-algebraic.js fundamentals|bluebook --report r.txt`
+  redoes it from `books/<book>/source/text-descriptive.json` and `books/<book>/diagrams.json`.
 - **Classic book reader**: Capablanca's *Chess Fundamentals* (1921, public domain), complete and in its
   original English words, with its 150 diagrams and a guide to the old descriptive notation. Every
   chapter ends with *Hands-on* practice (the matching lessons), and 12 of the book's 14 annotated games
