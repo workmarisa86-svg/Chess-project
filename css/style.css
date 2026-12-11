@@ -716,3 +716,5 @@ details.book > .lesson-items:last-child { margin-bottom: 12px; }
 .fm-card { margin: 4px 0 14px; }
 .fm-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 10px 0; }
 .fm-item.done .ct small::after { content: ' ✓'; }
+.fm-history { font-size: .9rem; color: var(--muted); }
+.fm-banner { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
