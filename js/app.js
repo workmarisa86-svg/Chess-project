@@ -965,6 +965,10 @@
       case 'lvNext': startLevel(); break;
       case 'lvRetry': startLevel(state.pz.p.level, 'levelRetry'); break;
       case 'fmNext': startFamous(state.pzCtx.id, state.pzCtx.k + 1); break;
+      case 'fmStep': famousStep(+b.dataset.dir); break;
+      case 'fmPlay': { const c = state.pzCtx; markLearned(c.key); startFamous(c.id, c.k, true); break; }
+      case 'fmWatch': startFamous(state.pzCtx.id, state.pzCtx.k, false, true); break;
+      case 'fmHistory': showHistory(); break;
       case 'fmRetry': startFamous(state.pzCtx.id, state.pzCtx.k); break;
       case 'lsMore': { const l = allLessons().find(x => x.id === state.lessonCtx.id); if (l) lessonTask(l, false); break; }
       case 'lsBack': history.back(); break;
@@ -1033,6 +1037,8 @@
             <button type="button" class="btn small" data-strip="pzAnswer">👁 ${esc(t('showAnswer'))}</button>
           </div>`;
         break;
+      case 'fmDemo': html = famousDemoHTML(); break;
+      case 'fmInfo': html = famousInfoHTML(); break;
       case 'guessHit':
         html = `<div class="strip-line"><span class="rate-pill r-great">✓ ${esc(t('guessHit'))}</span> <span class="strip-move">${esc(san(s.san))}</span></div>`;
         break;
@@ -1175,6 +1181,7 @@
     if (state.mode === 'puzzle' && state.pz) {
       const pz = state.pz;
       if (pz.done) return t(pz.failed ? 'pzAnswerShown' : pz.mistakes || pz.hints ? 'pzSolved' : 'pzCorrect');
+      if (state.pzCtx && state.pzCtx.demo) return tf('fmWatching', { a: pz.step, n: pz.line.length });
       if (pz.auto) return t(pz.failed ? 'pzShowing' : 'pzReplying');
       return goalText(pz);
     }
@@ -1687,7 +1694,7 @@
     const g = pz.p.g;
     if (g === 'guess') return `${t('guessTitle')} · ${tf('guessProgress', { a: pz.guessHit || 0, n: pz.guessN || 0 })}`;
     const goal = g.charAt(0) === 'm' && g !== 'mat' ? tf('goalMate', { n: g.slice(1) }) :
-      t({ mat: 'goalMaterial', win: 'goalWin', draw: 'goalDraw', best: 'goalBest', def: 'goalDefend', safe: 'goalSafe' }[g] || 'goalBest');
+      t({ mat: 'goalMaterial', win: 'goalWin', draw: 'goalDraw', best: 'goalBest', def: 'goalDefend', safe: 'goalSafe', line: 'goalLine' }[g] || 'goalBest');
     const lvl = isLevelCtx() ? tf('lvLevelN', { n: fmtN(pz.p.level) }) + ' · ' : '';
     return `${lvl}${t(pz.color === WHITE ? 'whiteToMove' : 'blackToMove')} · ${goal}`;
   }
@@ -1848,7 +1855,8 @@
     } else if (state.pzCtx && state.pzCtx.kind === 'famous') {
       const fc = state.pzCtx;
       banner = `<div class="level-done">👑 <b>${esc(p.n ? p.n[L] || p.n.en : fmName(fc.id))}</b> · ${fc.k + 1}/${fc.n}</div>`;
-      actions = (kind === 'pzSolved' ? '' : `<button type="button" class="btn small" data-strip="fmRetry">↻ ${esc(t('tryAgain'))}</button>`) +
+      actions = `<button type="button" class="btn small" data-strip="fmHistory">📜 ${esc(t('fmHistory'))}</button>` +
+        (kind === 'pzSolved' ? '' : `<button type="button" class="btn small" data-strip="fmRetry">↻ ${esc(t('tryAgain'))}</button>`) +
         `<button type="button" class="btn small primary" data-strip="fmNext">${esc(t('next'))} →</button>
         <button type="button" class="btn small" data-strip="pzHub">↩ ${esc(t('back'))}</button>`;
     } else if (state.pzCtx && state.pzCtx.kind === 'daily') {
@@ -1925,7 +1933,7 @@
   const fmSolved = () => { const s = store.get('famousMates', {}); return s && typeof s === 'object' ? s : {}; };
   // The puzzles of one group, as puzzle objects for the player.
   function famousGroup(data, id) {
-    if (id === 'classics') return data.classics.map((c, k) => ({ i: 'F-' + c.id, f: c.f, pre: c.pre, s: c.s, g: c.g, t: 'checkmate', l: 0, c: 'f', en: c.en, es: c.es, n: c.n, fm: { id, k } }));
+    if (id === 'classics') return data.classics.map((c, k) => ({ i: 'F-' + c.id, f: c.f, pre: c.pre, s: c.s, g: 'line', t: 'checkmate', l: 0, c: 'f', en: c.en, es: c.es, n: c.n, fm: { id, k } }));
     const grp = data.groups.find(x => x.id === id);
     if (!grp) return [];
     return grp.rows.split('\n').map((row, k) => {
@@ -1949,14 +1957,75 @@
     const total = ids.reduce((a, id) => a + famousGroup(data, id).length, 0), all = ids.reduce((a, id) => a + famousGroup(data, id).filter(p => solved[p.i]).length, 0);
     document.querySelector('#chCats [data-cat="f"] small').textContent = tf('chSolvedShort', { s: all, n: total });
   }
-  function startFamous(id, k) {
+  // Each mate is taught before you play it: a step-by-step lesson (you watch,
+  // with the history in a banner), then your turn, always as the side that
+  // gives mate, with the usual hints, retries and answer.
+  const fmLearned = () => { const s = store.get('famousLearned', {}); return s && typeof s === 'object' ? s : {}; };
+  const markLearned = key => { const s = fmLearned(); s[key] = 1; store.set('famousLearned', s); };
+  const mateKey = (id, p) => id === 'classics' ? p.i : id;
+  function startFamous(id, k, play, watch) {
     loadFamous().then(data => {
       const list = famousGroup(data, id);
       if (!list.length) return;
       const solved = fmSolved();
       if (k === undefined) { k = list.findIndex(p => !solved[p.i]); if (k < 0) k = 0; }
-      startPuzzle(list[k % list.length], null, { kind: 'famous', id, k: k % list.length, n: list.length });
+      k = k % list.length;
+      const p = list[k], key = mateKey(id, p);
+      const demo = watch || (!play && !fmLearned()[key]);
+      // the lesson shows the group's model mate (each classic is its own lesson)
+      const shown = demo && id !== 'classics' ? list[0] : p;
+      startPuzzle(shown, null, { kind: 'famous', id, k, n: list.length, key, demo, name: p.n ? p.n[state.lang] || p.n.en : fmName(id) });
+      if (demo) { state.pz.auto = true; state.strip = { kind: 'fmDemo' }; }
+      else state.strip = { kind: 'fmInfo' };
+      renderGame();
     }).catch(() => toast('loadFailed'));
+  }
+  function famousSteps() {
+    const pz = state.pz;
+    if (!pz.steps) { try { pz.steps = pz.p.lid || pz.p.c === 'f' ? Levels.explain(pz.p).steps || [] : []; } catch (e) { pz.steps = []; } }
+    return pz.steps;
+  }
+  function famousStep(dir) {
+    const pz = state.pz;
+    if (dir > 0 && pz.step < pz.line.length) {
+      const m = fromUci(state.game, pz.line[pz.step]);
+      if (!m) return;
+      applyMove(m);
+      pz.step++;
+    } else if (dir < 0 && pz.step > 0) { undoPlies(1); pz.step--; }
+    state.over = null;
+    state.strip = { kind: 'fmDemo' };
+    renderGame();
+  }
+  function famousDemoHTML() {
+    const pz = state.pz, c = state.pzCtx, L = state.lang;
+    const steps = famousSteps();
+    const hist = window.FAMOUS_MATES && window.FAMOUS_MATES.history[c.id === 'classics' ? c.key.replace(/^F-/, '') : c.id];
+    let body;
+    if (pz.step === 0) body = `<p>${esc(tf('fmLessonIntro', { name: c.name }))}</p>` + (hist ? `<p class="fm-history">📜 ${esc(hist[L] || hist.en)}</p>` : '');
+    else body = `<p><b>${esc(tf('fmStepN', { a: pz.step, n: pz.line.length }))}</b> ${puzzleText((steps[pz.step - 1] || {})[L] || '')}</p>`;
+    const end = pz.step >= pz.line.length;
+    if (end) body += `<p>${puzzleText(pz.p.c === 'f' && !pz.p.lid ? pz.p[L] || pz.p.en : '')}</p><p><b>${esc(tf('fmNowYou', { name: c.name }))}</b></p>`;
+    return `<div class="level-done">📖 <b>${esc(tf('fmLesson', { name: c.name }))}</b></div>
+      <div class="cpara" data-key="fm:${esc(pz.p.i)}:${pz.step}">${body}<div class="term-slot"></div></div>
+      <div class="strip-actions">
+        <button type="button" class="btn small" data-strip="fmStep" data-dir="-1"${pz.step ? '' : ' disabled'}>◀ ${esc(t('prevStep'))}</button>
+        ${end ? `<button type="button" class="btn small primary" data-strip="fmPlay">▶ ${esc(t('fmPlayIt'))}</button>`
+    : `<button type="button" class="btn small primary" data-strip="fmStep" data-dir="1">${esc(t('nextStep'))} ▶</button>`}
+      </div>`;
+  }
+  function famousInfoHTML() {
+    const c = state.pzCtx;
+    return `<div class="level-done fm-banner">👑 <b>${esc(c.name)}</b> · ${c.k + 1}/${c.n} · ${esc(t('fmYouMate'))}</div>
+      <div class="strip-actions">
+        <button type="button" class="btn small" data-strip="fmHistory">📜 ${esc(t('fmHistory'))}</button>
+        <button type="button" class="btn small" data-strip="fmWatch">📖 ${esc(t('fmWatch'))}</button>
+      </div>`;
+  }
+  function showHistory() {
+    const c = state.pzCtx, d = window.FAMOUS_MATES;
+    const h = d && d.history[c.id === 'classics' ? c.key.replace(/^F-/, '') : c.id];
+    ask(c.name, h ? h[state.lang] || h.en : '', [{ key: 'close' }]);
   }
   $('fmList').addEventListener('click', e => { const b = e.target.closest('[data-fm]'); if (b) startFamous(b.dataset.fm); });
 

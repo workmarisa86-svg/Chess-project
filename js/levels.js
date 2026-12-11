@@ -139,7 +139,7 @@ const Levels = (function () {
 
   // ------------------------------------------------------------------ the line
   function buildLine(p) {
-    const ucis = [p.pre].concat(p.s.split(' '));
+    const ucis = (p.pre ? [p.pre] : []).concat(p.s.split(' '));
     const g = new Core.Chess(p.f);
     const plies = [];
     for (let k = 0; k < ucis.length; k++) {
@@ -157,14 +157,14 @@ const Levels = (function () {
       ply.mate = ply.check && !g.moves().length;
       plies.push(ply);
     }
-    plies.shift(); // the opponent's move before the puzzle starts
+    if (p.pre) plies.shift(); // the opponent's move before the puzzle starts
     return { plies, moves: plies.map(x => x.m) };
   }
   // The position before ply i of the solution (with the real move history).
   function posAt(p, i) {
     const g = new Core.Chess(p.f);
-    const ucis = [p.pre].concat(p.s.split(' '));
-    for (let k = 0; k <= i; k++) g.make(fromUci(g, ucis[k]));
+    const ucis = (p.pre ? [p.pre] : []).concat(p.s.split(' '));
+    for (let k = 0; k < i + (p.pre ? 1 : 0); k++) g.make(fromUci(g, ucis[k]));
     return g;
   }
   const between = (a, b, c) => { // is square b strictly between a and c on one line? (0x88)
@@ -463,18 +463,14 @@ const Levels = (function () {
       out.es.push(`${Side('es', us)} ganan por la fuerza.`);
     }
 
+    const steps = [];
     for (let i = 0; i < plies.length; i++) {
-      const x = plies[i];
-      if (i % 2 === 0) {
-        const s = stepText(i);
-        out.en.push(s.en); out.es.push(s.es);
-        for (const c of clauses[i]) { out.en.push(c.en); out.es.push(c.es); }
-      } else {
-        const r = replyText(i);
-        out.en.push(r.en); out.es.push(r.es);
-        for (const c of clauses[i]) { out.en.push(c.en); out.es.push(c.es); }
-      }
-      void x;
+      const st = { en: [], es: [] };
+      const s = i % 2 === 0 ? stepText(i) : replyText(i);
+      st.en.push(s.en); st.es.push(s.es);
+      for (const c of clauses[i]) { st.en.push(c.en); st.es.push(c.es); }
+      out.en.push(...st.en); out.es.push(...st.es);
+      steps.push({ en: st.en.join(' '), es: st.es.join(' ').replace(/\bde el /g, 'del ').replace(/\ba el /g, 'al ') });
     }
     if (!isMate) {
       const o = outcome();
@@ -482,7 +478,7 @@ const Levels = (function () {
     }
     const main = named.length ? TERM_OF[named[0]] : pattern && TERM_OF[pattern] ? TERM_OF[pattern] : hasSac ? 'sacrifice' : isMate ? 'checkmate' : '';
     const es = out.es.join(' ').replace(/\bde el /g, 'del ').replace(/\ba el /g, 'al ');
-    return { en: out.en.join(' '), es, t: main };
+    return { en: out.en.join(' '), es, t: main, steps };
 
     // ---- helpers that need the line
     // Defence puzzles: what the opponent's last move threatens, and what
@@ -643,6 +639,7 @@ const Levels = (function () {
   }
 
   function buildPre(p) {
+    if (!p.pre) return null;
     const g = new Core.Chess(p.f);
     const m = fromUci(g, p.pre);
     if (!m) return null;

@@ -55,7 +55,11 @@ Just open `index.html`.
   back-rank, Anastasia's, Arabian, Boden's, two-bishop, dovetail, hook, Opera, Pillsbury's, Morphy's,
   epaulette, swallow's tail, blind swine, corner, box, triangle, Vuković's, balestra), 40 real Lichess
   puzzles each: forced mates in 2 to 7 moves, shortest and easiest first, with progress per pattern
-  and the same move-by-move explanations as Levels. Built by `tools/select-famous-mates.py` and
+  and the same move-by-move explanations as Levels. Every mate is taught first: a step-by-step lesson
+  (Next/Back through the moves, each explained) with its history (who it is named after, where it comes
+  from), then you play it yourself, always as the side that gives mate, with hints, Try again and Show
+  answer. The classic opening mates are taught and played from move 1. A banner during each puzzle
+  opens the history or the lesson again. Built by `tools/select-famous-mates.py` and
   `tools/build-famous-mates.js` (every line replayed with the app's engine, ending in checkmate).
 - **Challenge**: hundreds more puzzles in three categories — *Openings* (traps and punishing real opening
   mistakes), *Endgames* (basic mates, opposition, the rule of the square, pawn breakthroughs, king and pawn
