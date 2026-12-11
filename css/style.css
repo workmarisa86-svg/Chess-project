@@ -711,3 +711,8 @@ details.book > .lesson-items:last-child { margin-bottom: 12px; }
 .pz-credit { font-size: .8rem; color: var(--muted); }
 .pz-credit a { color: inherit; }
 .stats-sub { margin: 10px 0 6px; font-size: .95rem; }
+
+/* ---- Famous mates (Challenge) ---- */
+.fm-card { margin: 4px 0 14px; }
+.fm-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 10px 0; }
+.fm-item.done .ct small::after { content: ' ✓'; }
